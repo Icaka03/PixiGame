@@ -7,8 +7,7 @@ import {
   Assets,
   TilingSprite,
 } from "pixi.js";
-import "pixi.js";
-import { initDevtools } from "@pixi/devtools";
+// removed: import "pixi.js"
 import { useAppDispatch, useAppSelector } from "../utils/hooks";
 import { increment } from "../store/Scoreslice";
 import HeroOne from "../assets/HeroOne.png";
@@ -24,21 +23,19 @@ const BULLET_SPEED = 7;
 const BULLET_LENGTH = 12;
 const ENEMY_RADIUS = 22;
 const ENEMY_SPEED = 1;
-const SPAWN_INTERVAL = 700; // ms
+const SPAWN_INTERVAL = 700;
 
 export default function PixiCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
   const navigate = useNavigate();
   const appRef = useRef<Application | null>(null);
-  const score = useAppSelector((state) => state.counter.value);
-  const name = useAppSelector((state) => state.user.name);
+
   const heroIdnex = useAppSelector((state) => state.user.hero);
-  console.log(name);
-  console.log(heroIdnex);
-  console.log(score);
   const dispatch = useAppDispatch();
+
   useEffect(() => {
     let mounted = true;
+    let cancelled = false;
     const keys: Record<string, boolean> = {};
     const bullets: { gfx: Graphics; vx: number; vy: number }[] = [];
     const enemies: Container[] = [];
@@ -61,30 +58,31 @@ export default function PixiCanvas() {
 
       await app.init({
         resizeTo: containerRef.current!,
-
         antialias: true,
       });
-      initDevtools({ app });
 
-      if (!mounted) {
+      if (cancelled || !mounted) {
         app.destroy(true, { children: true });
         return;
+      }
+
+      // devtools only in dev — this is what breaks Vercel in prod
+      if (import.meta.env.DEV) {
+        const { initDevtools } = await import("@pixi/devtools");
+        initDevtools({ app });
       }
 
       appRef.current = app;
       containerRef.current!.appendChild(app.canvas);
 
       const bgTexture = await Assets.load(Background);
-
       const background = new TilingSprite({
         texture: bgTexture,
         width: app.screen.width,
         height: app.screen.height,
       });
-
       app.stage.addChildAt(background, 0);
 
-      // — Mouse tracking —
       app.stage.eventMode = "static";
       app.stage.hitArea = app.screen;
       app.stage.on("pointermove", (e) => {
@@ -93,45 +91,39 @@ export default function PixiCanvas() {
       });
 
       // — Player —
-
       const player = new Container();
-
       const body = new Graphics();
       body.circle(0, 0, PLAYER_RADIUS);
       body.fill(0x4a90e2);
       player.addChild(body);
       player.x = app.screen.width / 2;
       player.y = app.screen.height / 2;
-      // choose texture based on heroIndex
-      let texture = HeroOne;
-      if (heroIdnex === 2) texture = HeroTwo;
-      if (heroIdnex === 3) texture = HeroThree;
 
-      const loadedTexture = await Assets.load(texture);
+      let heroTexturePath = HeroOne;
+      if (heroIdnex === 2) heroTexturePath = HeroTwo;
+      if (heroIdnex === 3) heroTexturePath = HeroThree;
+
+      const loadedTexture = await Assets.load(heroTexturePath);
       const playerSprite = new Sprite(loadedTexture);
-
       playerSprite.anchor.set(0.5);
       playerSprite.width = PLAYER_RADIUS * 2;
       playerSprite.height = PLAYER_RADIUS * 2;
-      playerSprite.x = 0;
-      playerSprite.y = 0;
-
-      // add sprite ON TOP of circle
       player.addChild(playerSprite);
-
       app.stage.addChild(player);
 
       // — Helpers —
       const dist = (ax: number, ay: number, bx: number, by: number) =>
         Math.sqrt((ax - bx) ** 2 + (ay - by) ** 2);
 
-      const spawnEnemy = async () => {
+      // pre-load zombie texture once, reuse for all enemies
+      const zombieTexture = await Assets.load(Zombie);
+
+      const spawnEnemy = () => {
         if (gameOver) return;
 
-        const edge = Math.floor(Math.random() * 4); // 0 top 1 right 2 bottom 3 left
+        const edge = Math.floor(Math.random() * 4);
         let x = 0;
         let y = 0;
-
         if (edge === 0) {
           x = Math.random() * app.screen.width;
           y = -ENEMY_RADIUS;
@@ -151,25 +143,19 @@ export default function PixiCanvas() {
 
         const enemyContainer = new Container();
 
-        // keep circle for hitbox (optional: hide it later)
-        const body = new Graphics();
-        body.circle(0, 0, ENEMY_RADIUS);
-        body.fill(0xe24a4a);
-        enemyContainer.addChild(body);
+        const enemyBody = new Graphics();
+        enemyBody.circle(0, 0, ENEMY_RADIUS);
+        enemyBody.fill(0xe24a4a);
+        enemyContainer.addChild(enemyBody);
 
-        // load sprite
-        const enemyTexture = await Assets.load(Zombie);
-        const enemySprite = new Sprite(enemyTexture);
-
+        const enemySprite = new Sprite(zombieTexture); // reuse loaded texture
         enemySprite.anchor.set(0.5);
         enemySprite.width = ENEMY_RADIUS * 2;
         enemySprite.height = ENEMY_RADIUS * 2;
-
         enemyContainer.addChild(enemySprite);
 
         enemyContainer.x = x;
         enemyContainer.y = y;
-
         app.stage.addChild(enemyContainer);
         enemies.push(enemyContainer);
       };
@@ -189,7 +175,6 @@ export default function PixiCanvas() {
         gfx.x = player.x;
         gfx.y = player.y;
         gfx.rotation = angle;
-
         app.stage.addChild(gfx);
         bullets.push({
           gfx,
@@ -204,7 +189,6 @@ export default function PixiCanvas() {
       app.ticker.add(() => {
         if (gameOver) return;
 
-        // Player movement
         let dx = 0;
         let dy = 0;
         if (keys["ArrowLeft"] || keys["KeyA"]) dx -= 1;
@@ -229,14 +213,13 @@ export default function PixiCanvas() {
         player.rotation = Math.atan2(mouse.y - player.y, mouse.x - player.x);
         background.tilePosition.x += 0.05;
         background.tilePosition.y += 0.05;
-        // Move enemies toward player
+
         for (let i = enemies.length - 1; i >= 0; i--) {
           const enemy = enemies[i];
           const angle = Math.atan2(player.y - enemy.y, player.x - enemy.x);
           enemy.x += Math.cos(angle) * ENEMY_SPEED;
           enemy.y += Math.sin(angle) * ENEMY_SPEED;
 
-          // Enemy hits player → game over
           if (
             dist(enemy.x, enemy.y, player.x, player.y) <
             PLAYER_RADIUS + ENEMY_RADIUS
@@ -244,18 +227,15 @@ export default function PixiCanvas() {
             gameOver = true;
             if (spawnTimer) clearInterval(spawnTimer);
             navigate("/game-over");
-            // later: set a React state here to show a game over screen
             return;
           }
         }
 
-        // Move bullets + check collisions
         for (let i = bullets.length - 1; i >= 0; i--) {
           const b = bullets[i];
           b.gfx.x += b.vx;
           b.gfx.y += b.vy;
 
-          // Cull off-screen bullets
           if (
             b.gfx.x < 0 ||
             b.gfx.x > app.screen.width ||
@@ -268,33 +248,28 @@ export default function PixiCanvas() {
             continue;
           }
 
-          // Bullet hits enemy
           for (let j = enemies.length - 1; j >= 0; j--) {
             const enemy = enemies[j];
             if (dist(b.gfx.x, b.gfx.y, enemy.x, enemy.y) < ENEMY_RADIUS) {
-              // Remove bullet
               app.stage.removeChild(b.gfx);
               b.gfx.destroy();
               bullets.splice(i, 1);
-
-              // Remove enemy
               app.stage.removeChild(enemy);
               enemy.destroy();
               enemies.splice(j, 1);
-
-              // Score
               dispatch(increment());
-
-              break; // bullet is gone, stop checking enemies
+              break;
             }
           }
         }
       });
 
+      // return inner cleanup for onSpace
       return () => window.removeEventListener("keydown", onSpace);
     })();
 
     return () => {
+      cancelled = true;
       mounted = false;
       if (spawnTimer) clearInterval(spawnTimer);
       window.removeEventListener("keydown", onKeyDown);
