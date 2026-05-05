@@ -7,6 +7,7 @@ import {
   Assets,
   TilingSprite,
 } from "pixi.js";
+import "pixi.js";
 import { initDevtools } from "@pixi/devtools";
 import { useAppDispatch, useAppSelector } from "../utils/hooks";
 import { increment } from "../store/Scoreslice";
